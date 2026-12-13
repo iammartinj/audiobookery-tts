@@ -10,11 +10,15 @@ Původní smyčka modelu jede na RTX 2080 Ti 0,5x rychlostí řeči, protože ka
 velikost, celý krok včetně výběru tokenů je nahraný jako CUDA graf a bloky se
 generují po několika naráz: 3,8x až 4,4x rychlost řeči.
 """
+import collections
+import gc
 import json
 import os
 import queue
+import subprocess
 import sys
 import threading
+import time
 import traceback
 
 REPO = "multimodalart/higgs-audio-v3-tts-4b-transformers"
@@ -30,6 +34,9 @@ TOP_K = 50
 MAX_REFERENCE_S = 20.0        # delší nahrávka jen ubírá paměť
 # Rezerva nad vahami: dekodér zvuku a pracovní paměť jednoho kroku
 REZERVA_GB = 1.0
+KONTROLA_S = 30.0
+TEP_S = 5.0                   # jak často dát aplikaci vědět, že generování běží
+CEKANI_NA_PAMET = 3           # kolikrát s jediným blokem počkat, než to proces vzdá
 
 
 def zpozdi(kody):
@@ -342,50 +349,178 @@ def bezet(nastaveni: dict, ulohy, posli):
     c = hlas.m.config.get_text_config()
     sirka = getattr(c, "head_dim", None) or c.hidden_size // c.num_attention_heads
     na_blok = c.num_hidden_layers * 2 * c.num_key_value_heads * sirka * delka * 2
-    torch.cuda.empty_cache()           # zbytky po kódování nahrávky by braly místo dávce
-    davka = vyber_davku(torch.cuda.mem_get_info()[0], na_blok, int(nastaveni.get("davka") or 4))
-    while True:
-        try:
-            generator = Generator(hlas.m, delka, davka)
-            break
-        except torch.cuda.OutOfMemoryError:
-            if davka == 1:
-                raise
-            davka //= 2
-        torch.cuda.empty_cache()
-    posli({"typ": "pripraven", "sr": 24000, "davka": davka, "prepis": hlas.prepis,
+    strop = int(nastaveni.get("davka") or 4)
+    zacatek = min(strop, int(nastaveni.get("zacatek") or strop))
+    beh = Beh(hlas, Karta(), lambda davka: Generator(hlas.m, delka, davka), na_blok, delka, strop,
+              ulohy, posli)
+    beh.postav(zacatek)
+    posli({"typ": "pripraven", "sr": 24000, "davka": beh.davka, "prepis": hlas.prepis,
            "vram": torch.cuda.memory_reserved() / 1024 ** 3})
+    beh.bezi()
 
-    radky = [None] * davka
-    konec = False
-    while not konec or any(r is not None for r in radky):
-        for b in range(davka):
-            while radky[b] is None and not konec:
-                try:
-                    uloha = ulohy.get(block=all(r is None for r in radky))
-                except queue.Empty:
-                    break
+
+class Karta:
+    """Paměť karty. Zvlášť, ať jde plánování bloků testovat bez ní."""
+
+    def __init__(self):
+        import torch
+        self._cuda = torch.cuda
+        self._karta = "GPU-{}".format(torch.cuda.get_device_properties(0).uuid)
+        self.Dosla = torch.cuda.OutOfMemoryError
+
+    def volno(self) -> int:
+        """Volné bajty. Nejdřív vrátí, co si PyTorch jen odkládá.
+
+        mem_get_info() na Windows ostatní programy nevidí celé: hlásilo 9 GB,
+        když na kartě zbýval jeden. Ptáme se proto ovladače.
+        """
+        gc.collect()
+        self._cuda.empty_cache()
+        beh = subprocess.run(["nvidia-smi", "-i", self._karta, "--query-gpu=memory.free",
+                              "--format=csv,noheader,nounits"], capture_output=True, text=True,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if beh.returncode == 0 and beh.stdout.strip().isdigit():
+            return int(beh.stdout) * 1024 ** 2
+        return self._cuda.mem_get_info()[0]
+
+
+class Beh:
+    """Skládá bloky do dávky a mění její velikost podle volné paměti karty.
+
+    Přeplněnou kartu odsud řešit nejde. Windows začnou paměť přesouvat do RAM
+    a jediný krok pak trvá minuty, proto to hlídá aplikace (Proces._hlidej).
+    """
+
+    def __init__(self, hlas, karta, vyrob, na_blok: int, delka: int, strop: int, ulohy, posli,
+                 hodiny=time.monotonic, cekej=time.sleep):
+        self.hlas, self.karta, self.vyrob = hlas, karta, vyrob
+        self.na_blok, self.delka, self.strop = na_blok, delka, strop
+        self.ulohy, self.posli, self.hodiny, self.cekej = ulohy, posli, hodiny, cekej
+        self.generator, self.radky, self.drzi = None, [], 0
+        self.vraceno = collections.deque()     # bloky, o které připravil nedostatek paměti
+        self.roste = False                     # čeká, až doběhnou rozdělané bloky
+        self._minule, self._kontrola, self._bez_pameti, self._tep = False, hodiny(), 0, hodiny()
+
+    @property
+    def davka(self) -> int:
+        return len(self.radky)
+
+    def postav(self, strop: int):
+        self.generator = None
+        volno = self.karta.volno()
+        davka = vyber_davku(volno, self.na_blok, strop)
+        while self.generator is None:
+            try:
+                self.generator = self.vyrob(davka)
+            except self.karta.Dosla:
+                if davka == 1:
+                    raise
+            if self.generator is None:
+                davka -= 1
+                volno = self.karta.volno()
+        # Nahraný krok si bere i pracovní paměť. Bez ní by dávka rostla, jen když
+        # je volného místa víc, než je potřeba. Zbytek rozdílu dělají cizí programy.
+        cache = davka * self.na_blok
+        self.drzi = min(max(cache, volno - self.karta.volno()), cache + int(0.4 * 1024 ** 3))
+        self.radky = [None] * davka
+        self._kontrola = self.hodiny()
+
+    def bezi(self):
+        while True:
+            self._hlidej()
+            dosla = False
+            try:
+                if not self._napln():
+                    return
+                self._posun()
+            except self.karta.Dosla:
+                dosla = True
+            # Až tady: uvnitř except by paměť držel zásobník té výjimky
+            if dosla:
+                self._uber()
+
+    def _napln(self) -> bool:
+        for b in range(self.davka):
+            while self.radky[b] is None and not self.roste:
+                if self.vraceno:
+                    uloha = self.vraceno.popleft()
+                else:
+                    try:
+                        uloha = self.ulohy.get(block=all(r is None for r in self.radky))
+                    except queue.Empty:
+                        break
                 if uloha is None:
-                    return             # zavřená roura: rozdělané bloky už nikdo nechce
-                vlozeni = hlas.vlozeni(uloha["text"])
-                snimku = min(max_snimku(len(uloha["text"])), delka - vlozeni.shape[1])
-                if snimku <= generator.rad:
-                    posli({"typ": "vada", "id": uloha["id"], "text": "dlouhy text"})
-                    continue
-                radek = Radek(uloha, vlozeni.shape[1], snimku, generator.rad)
-                with torch.no_grad():
-                    generator.zacni(b, radek, vlozeni)
-                radky[b] = radek
-        if all(r is None for r in radky):
-            continue
+                    return False       # zavřená roura: rozdělané bloky už nikdo nechce
+                try:
+                    self.radky[b] = self._zacni(b, uloha)
+                except self.karta.Dosla:
+                    self.vraceno.appendleft(uloha)
+                    raise
+        return True
+
+    def _zacni(self, b: int, uloha: dict):
+        import torch
+        vlozeni = self.hlas.vlozeni(uloha["text"])
+        snimku = min(max_snimku(len(uloha["text"])), self.delka - vlozeni.shape[1])
+        if snimku <= self.generator.rad:
+            self.posli({"typ": "vada", "id": uloha["id"], "text": "dlouhy text"})
+            return None
+        radek = Radek(uloha, vlozeni.shape[1], snimku, self.generator.rad)
         with torch.no_grad():
-            kody = generator.krok(radky)
-        for b, radek in enumerate(radky):
+            self.generator.zacni(b, radek, vlozeni)
+        return radek
+
+    def _posun(self):
+        import torch
+        if all(r is None for r in self.radky):
+            return
+        with torch.no_grad():
+            kody = self.generator.krok(self.radky)
+        if self.hodiny() - self._tep >= TEP_S:
+            self._tep = self.hodiny()
+            self.posli({"typ": "tep"})
+        for b, radek in enumerate(self.radky):
             if radek is not None and radek.prijmi(kody[b].clone()):
-                radky[b] = None
-                zvuk = hlas.zvuk(radek)
-                posli({"typ": "audio", "id": radek.uloha["id"], "vzorku": len(zvuk),
-                       "uriznuto": radek.uriznuto}, zvuk.astype("<f4").tobytes())
+                zvuk = self.hlas.zvuk(radek)
+                self.radky[b] = None
+                self._bez_pameti = 0
+                self.posli({"typ": "audio", "id": radek.uloha["id"], "vzorku": len(zvuk),
+                            "uriznuto": radek.uriznuto}, zvuk.astype("<f4").tobytes())
+
+    def _uber(self):
+        """Ubere z dávky a rozdělané bloky začne znovu."""
+        self.vraceno.extendleft(r.uloha for r in reversed(self.radky) if r is not None)
+        self.roste = False
+        davka = self.davka
+        if davka == 1:
+            self._bez_pameti += 1
+            if self._bez_pameti > CEKANI_NA_PAMET:
+                raise RuntimeError("OutOfMemoryError")
+            self.cekej(10.0)
+        self.radky = []
+        self.postav(max(1, davka - 1))
+        self._ohlas(davka)
+
+    def _hlidej(self):
+        if self.roste:
+            if all(r is None for r in self.radky):
+                self.roste, davka = False, self.davka
+                self.postav(self.strop)
+                self._ohlas(davka)
+                if self.davka <= davka:        # nevyšlo to, nezastavovat kvůli tomu každou minutu
+                    self._kontrola += 600.0
+            return
+        if self.hodiny() - self._kontrola < KONTROLA_S:
+            return
+        self._kontrola = self.hodiny()
+        volno = self.karta.volno()
+        vic = vyber_davku(volno + self.drzi, self.na_blok, self.strop) > self.davka
+        # Až napodruhé za sebou, ať se dávka nemění kvůli chvilkovému výkyvu
+        self.roste, self._minule = vic and self._minule, vic and not self._minule
+
+    def _ohlas(self, puvodni: int):
+        if self.davka != puvodni:
+            self.posli({"typ": "davka", "davka": self.davka, "vic": self.davka > puvodni})
 
 
 if __name__ == "__main__":

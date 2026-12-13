@@ -323,8 +323,13 @@ ukáže před prvním použitím. Víc v [NOTICE.md](NOTICE.md).
 **Jak běží.** Higgs potřebuje novější `transformers`, než dovolí Chatterbox, a tak
 má vlastní proces a vlastní `.venv-higgs`, které se připraví při prvním použití.
 Po převodu proces skončí a uvolní paměť karty, po zkoušce hlasu nebo opravě
-zůstává tři minuty. Když je volné paměti míň, generuje míň bloků naráz. Před
-spuštěním zavřete ostatní programy, které kartu používají.
+zůstává tři minuty.
+
+**Počet bloků naráz** se řídí volnou pamětí karty, od jednoho do čtyř. Když se
+paměť během převodu uvolní, Higgs do minuty či dvou bloky přidá. Když se karta
+přeplní, Higgs se zasekne. Aplikace to po 45 sekundách pozná a spustí ho znovu
+s méně bloky, stejně jako po pádu. Hotové bloky zůstávají. Pro plnou rychlost
+zavřete ostatní programy, které kartu používají.
 
 **Nahrávku hlasu přepíše** Whisper a text uloží do `hlasy/prepisy/`. Higgs se jím
 řídí, takže chybný přepis tam opravte. Z nahrávky se použije prvních 20 sekund.

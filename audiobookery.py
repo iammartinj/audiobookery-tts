@@ -6169,7 +6169,8 @@ class Aplikace(tk.Tk):
             if higgs:
                 # Jeden proces s více bloky v dávce - viz higgs_pracovnik.py
                 proces = self.higgs_proces(p, p["ulozitelne"]["max_znaku"])
-                pool = higgs_klient.Pool(proces, generuj_blok, self.log_z_vlakna)
+                pool = higgs_klient.Pool(proces, generuj_blok, self.log_z_vlakna,
+                                         pri_obnove=lambda novy: setattr(self, "higgs", novy))
             else:
                 self._ukonci_higgs()
             pocet = 1 if higgs else int(p.get("pracovniku") or 0) or doporuceny_pocet_pracovniku()

@@ -38,6 +38,14 @@ PRACOVNIK = textwrap.dedent('''
         u = json.loads(radka)
         if "PAD" in u["text"]:
             sys.exit(3)
+        if "ZASEK" in u["text"] and nastaveni["zacatek"] > 1:
+            import time
+            time.sleep(60)
+        if "JEDNOU" in u["text"]:
+            import os
+            if not os.path.exists(__file__ + ".spadlo"):
+                open(__file__ + ".spadlo", "w").close()
+                sys.exit(3)
         cekaji.append(u)
         if len(cekaji) < 2 and "SAM" not in u["text"]:
             continue
@@ -68,6 +76,12 @@ class SProcesem(unittest.TestCase):
 
 
 class Protokol(SProcesem):
+    def setUp(self):
+        super().setUp()
+        cekani = mock.patch.object(hk, "CEKANI_PO_PADU_S", 0.0)
+        cekani.start()
+        self.addCleanup(cekani.stop)
+
     def test_prepis_nahravky_se_ulozi(self):
         p = self.proces()
         p.pockej()
@@ -92,13 +106,41 @@ class Protokol(SProcesem):
         return p
 
     def test_pad_procesu_prevod_zastavi(self):
-        """Když proces spadne, nesmí se zbytek knihy tvářit jako vynechané bloky."""
+        """Když proces padá pořád, nesmí se zbytek knihy tvářit jako vynechané bloky."""
         pool = hk.Pool(self.proces_pripraveny(), ab.generuj_blok, self.zpravy.append)
         self.addCleanup(pool.ukonci)
         pool.posli(1, "PAD", 2, P)
         pool.posli(2, "dalsi", 2, P)
-        self.assertIsNone(pool.vezmi(30))
+        self.assertIsNone(pool.vezmi(60))
         self.assertTrue(pool.chyba)
+
+    def test_zadrhnuty_proces_se_nahradi_mensi_davkou(self):
+        with mock.patch.object(hk, "ZADRHNUTI_S", 1.0):
+            p = self.proces_pripraveny()
+            pool = hk.Pool(p, ab.generuj_blok, self.zpravy.append)
+            self.addCleanup(pool.ukonci)
+            for i, t in enumerate(["ZASEK", "druhy blok"], 1):
+                pool.posli(i, t, 2, P)
+            for i in (1, 2):
+                self.assertEqual(pool.vezmi(30)[0], i)
+                pool.potvrd()
+        self.assertIsNot(pool.proces, p)
+        self.assertTrue(any(ab.T("err_higgs_zadrhnuti") in z for z in self.zpravy))
+
+    def test_po_padu_se_proces_spusti_znovu(self):
+        nove = []
+        pool = hk.Pool(self.proces_pripraveny(), ab.generuj_blok, self.zpravy.append, nove.append)
+        self.addCleanup(pool.ukonci)
+        texty = ["prvni blok", "JEDNOU", "treti blok", "ctvrty blok"]
+        for i, t in enumerate(texty, 1):
+            pool.posli(i, t, len(texty), P)
+        for i, t in enumerate(texty, 1):
+            index, (vzorky, vynechano) = pool.vezmi(30)
+            self.assertEqual((index, len(vzorky), vynechano), (i, len(t) * 2000, []))
+            pool.potvrd()
+        self.assertEqual(len(nove), 1)          # vlákna se nesmí předhánět
+        self.assertIs(pool.proces, nove[0])
+        self.assertTrue(nove[0].drzet)
 
     def test_zastaveni_nesype_chyby_do_logu(self):
         """Zabitý proces nejde opakovat ani dělit, log po zastavení má zůstat čistý."""
@@ -226,6 +268,114 @@ class Automat(unittest.TestCase):
         self.assertEqual(hp.vyber_davku(int(4 * gb), gb // 5, 4), 4)
         self.assertEqual(hp.vyber_davku(int(1.45 * gb), gb // 5, 4), 2)
         self.assertEqual(hp.vyber_davku(0, gb // 5, 4), 1)
+
+
+class Dosla(Exception):
+    pass
+
+
+class FalesnaKarta:
+    """Karta s pamětí v 'blocích': kolik jich zbývá vedle modelu a ostatních programů."""
+    Dosla = Dosla
+    BLOK = 1024 ** 3 // 4
+
+    def __init__(self, bloku):
+        self.bloku, self.beh = bloku, None
+
+    def volno(self):
+        drzi = self.beh.generator.davka if self.beh.generator else 0
+        return int(hp.REZERVA_GB * 1024 ** 3 + (self.bloku - drzi) * self.BLOK + 1)
+
+
+class FalesnyGenerator:
+    rad = 2
+
+    def __init__(self, beh, davka):
+        self.beh, self.davka = beh, davka
+
+    def zacni(self, b, radek, vlozeni):
+        import torch
+        radek.prijmi(torch.zeros(self.rad, dtype=torch.long))
+
+    def krok(self, radky):
+        import torch
+        self.beh.kroku += 1
+        self.beh.cas += 0.4
+        for kdy, akce in list(self.beh.akce):
+            if self.beh.kroku >= kdy:
+                self.beh.akce.remove((kdy, akce))
+                akce()
+        return torch.zeros(self.davka, self.rad, dtype=torch.long)
+
+
+class FalesnyHlas:
+    def vlozeni(self, text):
+        return np.zeros((1, 10, 1))
+
+    def zvuk(self, radek):
+        return np.zeros(len(radek.kody), dtype="float32")
+
+
+class TestDavka(unittest.TestCase):
+    """Velikost dávky se mění podle volné paměti a žádný blok se přitom neztratí."""
+
+    def beh(self, bloku, uloh=12, akce=()):
+        import queue
+        ulohy, self.zpravy, self.davky = queue.Queue(), [], []
+        for i in range(uloh):
+            ulohy.put({"id": i, "text": "x" * 6, "seed": i})
+        beh = None
+
+        def posli(zprava, data=b""):
+            self.zpravy.append(zprava)
+            if zprava["typ"] == "audio" and len(self.hotove()) == uloh:
+                ulohy.put(None)
+
+        def vyrob(davka):
+            self.davky.append(davka)
+            return FalesnyGenerator(beh, davka)
+
+        beh = hp.Beh(FalesnyHlas(), FalesnaKarta(bloku), vyrob, FalesnaKarta.BLOK, 1000, 4, ulohy, posli,
+                     hodiny=lambda: beh.cas if beh else 0.0, cekej=lambda s: None)
+        beh.cas, beh.kroku, beh.akce, beh.karta.beh = 0.0, 0, list(akce), beh
+        self.b = beh
+        return beh
+
+    def hotove(self):
+        return [z["id"] for z in self.zpravy if z["typ"] == "audio"]
+
+    def spust(self, beh):
+        beh.postav(4)
+        beh.bezi()
+
+    def test_kdyz_se_pamet_uvolni_davka_naroste(self):
+        beh = self.beh(1)
+        beh.akce = [(5, lambda: setattr(beh.karta, "bloku", 9))]
+        self.spust(beh)
+        self.assertEqual(self.davky, [1, 4])
+        self.assertEqual(sorted(self.hotove()), list(range(12)))
+        self.assertEqual([z for z in self.zpravy if z["typ"] == "davka"],
+                         [{"typ": "davka", "davka": 4, "vic": True}])
+
+    def test_dosla_pamet_blok_se_zopakuje(self):
+        def dosla():
+            raise Dosla()
+        beh = self.beh(4, akce=[(7, dosla), (40, dosla)])
+        self.spust(beh)
+        self.assertEqual(self.davky[:3], [4, 3, 2])
+        self.assertEqual(sorted(self.hotove()), list(range(12)))
+
+    def test_bez_pameti_i_pro_jeden_blok_to_vzda(self):
+        beh = self.beh(1)
+        beh.hlas.zvuk = mock.Mock(side_effect=Dosla())
+        with self.assertRaisesRegex(RuntimeError, "OutOfMemory"):
+            self.spust(beh)
+
+    def test_stala_pamet_nic_nemeni(self):
+        for bloku in (1, 2, 3, 4, 8):
+            beh = self.beh(bloku, uloh=20)
+            self.spust(beh)
+            self.assertEqual(self.davky, [min(4, bloku)])
 
 
 class TestRoury(unittest.TestCase):

@@ -672,8 +672,13 @@ terms before the first use. See [NOTICE.md](NOTICE.md).
 **How it runs.** Higgs needs a newer `transformers` than Chatterbox allows, so it
 lives in a separate process with its own `.venv-higgs`, set up on first use. The
 process ends after a conversion and gives the GPU memory back; after a voice
-test or a repair it stays for three minutes. With less free memory it generates
-fewer blocks at once. Close other programs that use the card before starting.
+test or a repair it stays for three minutes.
+
+**Blocks at once** follow the free GPU memory, one to four. When memory is freed
+during a conversion, Higgs adds blocks within a minute or two. When the card
+overflows, it gets stuck; the app notices after 45 seconds and restarts it with
+fewer blocks, and it restarts Higgs after a crash too. Finished blocks are kept.
+For full speed close other programs that use the card.
 
 **The voice recording is transcribed** by Whisper and the text saved to
 `hlasy/prepisy/`. Higgs follows it, so correct the file if it is wrong. Only the
@@ -774,8 +779,8 @@ that the block checks and the sentence cut-off fix rely on, so a newer release
 would switch them off without a word.
 
 **`CUDA out of memory`** — lower *chars per block* to about 120, or switch the
-device to `cpu`. Higgs picks its own batch size; close other programs using the
-card and resume the book.
+device to `cpu`. Higgs adapts on its own; if it
+still stops, close other programs using the card and resume the book.
 
 **Robotic or unstable voice** — the reference recording matters more than any
 parameter. Use 10–20 s of clean speech with no music or echo. Lowering
