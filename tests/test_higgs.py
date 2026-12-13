@@ -249,5 +249,35 @@ class TestRoury(unittest.TestCase):
 
 
 
+class TestProstredi(unittest.TestCase):
+    def test_slozka_s_hacky(self):
+        """Prostředí najde balíčky aplikace i v cestě s diakritikou a po přesunutí."""
+        with tempfile.TemporaryDirectory() as t:
+            koren = Path(t) / "Áďa čistá instalace"
+            balicky = koren / ".venv" / "site-packages"
+            balicky.mkdir(parents=True)
+            (balicky / "pujceny_balicek.py").write_text("X = 'ok'\n", encoding="utf-8")
+            skutecne = subprocess.run
+            spustene = []
+
+            def spust(prikaz, **k):
+                if "pip" in prikaz:        # nic nestahovat, jen ověřit import
+                    prikaz = [prikaz[0], "-c", "import pujceny_balicek"]
+                spustene.append(prikaz)
+                return skutecne(prikaz, **k)
+
+            with mock.patch.object(hk, "PROSTREDI", koren / ".venv-higgs"), \
+                    mock.patch("sysconfig.get_path", return_value=str(balicky)), \
+                    mock.patch.object(hk.subprocess, "run", side_effect=spust):
+                hk.priprav_prostredi(lambda z: None)
+                self.assertTrue(hk.prostredi_hotove())
+                self.assertEqual(len(spustene), 2)
+            nova = koren.with_name("přesunutá")
+            koren.rename(nova)
+            python = nova / ".venv-higgs" / hk.python_prostredi().relative_to(hk.PROSTREDI)
+            skutecne([str(python), "-c", "import pujceny_balicek"], check=True,
+                     env={**hk.os.environ, "PYTHONUTF8": "1"})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -64,20 +64,28 @@ def priprav_prostredi(log):
     if PROSTREDI.exists():
         shutil.rmtree(PROSTREDI)
     _spust([sys.executable, "-m", "venv", str(PROSTREDI)], log)
-    python = str(python_prostredi())
-    kam = subprocess.run([python, "-c", "import sysconfig;print(sysconfig.get_path('purelib'))"],
-                         capture_output=True, text=True, check=True, creationflags=_BEZ_OKNA).stdout.strip()
-    (Path(kam) / "audiobookery.pth").write_text(sysconfig.get_path("purelib") + "\n", encoding="utf-8")
-    _spust([python, "-m", "pip", "install", "--disable-pip-version-check", *BALICKY], log)
+    kam = next(d for vzor in ("Lib/site-packages", "lib/python*/site-packages") for d in PROSTREDI.glob(vzor))
+    (kam / "audiobookery.pth").write_text(_cesta_do_pth(sysconfig.get_path("purelib"), kam) + "\n",
+                                          encoding="utf-8")
+    _spust([str(python_prostredi()), "-m", "pip", "install", "--disable-pip-version-check", *BALICKY], log)
     (PROSTREDI / "hotovo.txt").write_text("\n".join(BALICKY), encoding="utf-8")
 
 
 _BEZ_OKNA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
+def _cesta_do_pth(cil, odkud) -> str:
+    """Relativně, ať prostředí přežije přesunutí složky s aplikací."""
+    try:
+        return os.path.relpath(cil, odkud)
+    except ValueError:                     # jiný disk
+        return str(cil)
+
+
 def _spust(prikaz, log):
+    # Bez UTF-8 by Python 3.11 četl .pth v kódování systému a cesta s háčky by nevyšla
     beh = subprocess.run(prikaz, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                         creationflags=_BEZ_OKNA)
+                         env={**os.environ, "PYTHONUTF8": "1"}, creationflags=_BEZ_OKNA)
     if beh.returncode:
         raise RuntimeError(T("err_higgs_prostredi", (beh.stderr or beh.stdout or "").strip()[-600:]))
 
