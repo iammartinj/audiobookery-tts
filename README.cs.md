@@ -12,6 +12,7 @@ Postavená na [Chatterbox TTS](https://github.com/resemble-ai/chatterbox) od Res
 - Vyčistí text a rozdělí ho na bloky po větách (výchozí limit 200 znaků)
 - Generuje řeč modelem Chatterbox Multilingual s češtinou (`language_id="cs"`,
   viz [poznámka o češtině](#čeština-v-chatterboxu--jak-to-doopravdy-je))
+- Volitelně druhý model hlasu [**Higgs Audio v3**](#higgs-audio-v3), jen pro nekomerční použití
 - Volitelné **klonování hlasu** z vlastní referenční nahrávky
 - Průběžně zapisuje výsledek do jednoho WAV, volitelně převede na MP3 (ffmpeg)
 - **Přehrává během převodu** — nemusíte čekat, až se kniha dogeneruje celá
@@ -289,11 +290,50 @@ Aplikace hlídá typickou vadu autoregresivních TTS modelů: pokud je vygenerov
 blok nepřiměřeně dlouhý vůči počtu znaků (halucinační smyčka), zopakuje ho
 s jiným seedem. Po třech neúspěších blok přeskočí a napíše to do logu.
 
+## Higgs Audio v3
+
+Pole *Model hlasu* nad jazykem knihy přepíná z Chatterboxu na
+[Higgs Audio v3](https://huggingface.co/multimodalart/higgs-audio-v3-tts-4b-transformers),
+model se 4 miliardami parametrů od Boson AI. Výchozí zůstává Chatterbox. Při
+poslechovém srovnání v češtině četl Higgs přirozeněji a bez přeřeků, které dělal
+Chatterbox. Jiné jazyky jsme nezkoušeli.
+
+| | |
+|---|---|
+| Karta | NVIDIA s 11 GB a víc, skoro celá volná (ve špičce obsazeno 10,8 GB i s plochou) |
+| Rychlost | **3,7× realtime** na RTX 2080 Ti, čtyři bloky naráz |
+| Disk | asi 9,5 GB vah a 200 MB na vlastní prostředí |
+| Nahrávka hlasu | povinná, bez ní by měl každý blok jiný hlas |
+
+**Licence.** Model je jen pro výzkum a nekomerční použití a naklonovat hlas
+skutečného člověka smíte jen s jeho výslovným souhlasem. Aplikace podmínky
+ukáže před prvním použitím. Víc v [NOTICE.md](NOTICE.md).
+
+**Jak běží.** Higgs potřebuje novější `transformers`, než dovolí Chatterbox, a tak
+má vlastní proces a vlastní `.venv-higgs`, které se připraví při prvním použití.
+Po převodu proces skončí a uvolní paměť karty, po zkoušce hlasu nebo opravě
+zůstává tři minuty. Když je volné paměti míň, generuje míň bloků naráz. Před
+spuštěním zavřete ostatní programy, které kartu používají.
+
+**Nahrávku hlasu přepíše** Whisper a text uloží do `hlasy/prepisy/`. Higgs se jím
+řídí, takže chybný přepis tam opravte. Z nahrávky se použije prvních 20 sekund.
+
+**Co je vypnuté.** Filtry, kontrola přepisem a pravidla výslovnosti opravují chyby
+Chatterboxu a u Higgse většinou hlásily planý poplach. Znovu se generuje jen
+blok prázdný, uříznutý na stropu délky nebo s dlouhým úsekem bez řeči. Vlastní
+pravidla výslovnosti patří do `vyslovnost_higgs.json`, který je zpočátku prázdný.
+
+Kniha si pamatuje, kterým modelem vznikla. Navázání druhým modelem aplikace bere
+jako změnu hlasu a opravy dělá původním modelem.
+
 ## Struktura
 
 ```
 audiobookery/
   audiobookery.py      # celá aplikace
+  higgs_klient.py      # Higgs Audio v3, strana aplikace
+  higgs_pracovnik.py   # Higgs Audio v3, proces s modelem
+  vyslovnost_higgs.json  # pravidla výslovnosti pro Higgs
   preklady.py          # texty rozhraní (en / cs)
   run.bat          # instalace + spuštění
   requirements.txt     # závislosti
@@ -365,7 +405,7 @@ to vypadalo, že někdo řekl něco, co nikdy neřekl.
 
 **Watermark.** Chatterbox vkládá do všeho, co vygeneruje, neslyšitelnou značku
 [Perth](https://github.com/resemble-ai/perth). Aplikace ji neodstraňuje a její
-odstraňování není podporované použití tohoto projektu.
+odstraňování není podporované použití tohoto projektu. U Higgse se žádná značka nepřidává.
 
 Za to, co s nástrojem vyrobíte, autoři neodpovídají.
 
@@ -450,6 +490,7 @@ deseti kapitolách nahlášené knihy hranice seděly přesně.
 | [`ResembleAI/chatterbox`](https://huggingface.co/ResembleAI/chatterbox) | viz karta modelu | základní váhy, stahují se za běhu |
 | [`ResembleAI/chatterbox-turbo`](https://huggingface.co/ResembleAI/chatterbox-turbo) | MIT | rychlý dekodér, stahuje se jen po zapnutí |
 | [`openai/whisper-large-v3-turbo`](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT | kontrola přepisem, stahuje se jen po zapnutí |
+| [Higgs Audio v3](https://huggingface.co/multimodalart/higgs-audio-v3-tts-4b-transformers) | licence Boson AI, **nekomerční** | volitelný model hlasu, stahuje se jen po zvolení |
 | Jazykové checkpointy | viz karta každého modelu | komunitní práce, podmínky se liší |
 | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | OFL 1.1 | přibalené ve `fonts/`, viz `fonts/OFL.txt` |
 | Data výslovnosti z [Wikislovníku](https://cs.wiktionary.org/) | CC BY-SA 4.0 | přibalená jako `vyslovnost_cs.json` |

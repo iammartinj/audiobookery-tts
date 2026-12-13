@@ -27,6 +27,7 @@ import collections
 import functools
 from pathlib import Path
 
+import higgs_klient
 from preklady import T, JAZYKY, nastav_jazyk, aktualni_jazyk
 
 import tkinter as tk
@@ -60,12 +61,18 @@ ZAKAZANE_ZNAKY = r'[<>:"/\|?*]'
 VERSION = "1.15.0"
 
 VYSLOVNOST_PATH = APP_DIR / "vyslovnost.json"
+VYSLOVNOST_HIGGS_PATH = APP_DIR / "vyslovnost_higgs.json"
+
+# Modely hlasu. Kniha, mapa bloků i konfigurace bez tohoto údaje jsou z doby,
+# kdy aplikace uměla jen Chatterbox.
+CHATTERBOX, HIGGS = "chatterbox", "higgs"
+NAZVY_MODELU = {CHATTERBOX: "Chatterbox", HIGGS: "Higgs Audio v3"}
 
 
-def nacti_vyslovnost() -> dict:
+def nacti_vyslovnost(cesta: Path = VYSLOVNOST_PATH) -> dict:
     """Načte slovníček výslovnosti. Chybějící nebo rozbitý soubor se přejde."""
     try:
-        data = json.loads(VYSLOVNOST_PATH.read_text(encoding="utf-8"))
+        data = json.loads(cesta.read_text(encoding="utf-8"))
         nahrady = data.get("nahrady") or {}
         return {str(k): str(v) for k, v in nahrady.items() if k and v}
     except Exception:
@@ -122,6 +129,8 @@ def _sestav_vzor(nahrady: dict):
 
 
 VZOR_VYSLOVNOSTI, MAPA_VYSLOVNOSTI = _sestav_vzor(VYSLOVNOST)
+VYSLOVNOST_HIGGS = nacti_vyslovnost(VYSLOVNOST_HIGGS_PATH)
+VZOR_HIGGS, MAPA_HIGGS = _sestav_vzor(VYSLOVNOST_HIGGS)
 
 
 def _velikost_jako(vzor: str, novy: str) -> str:
@@ -134,24 +143,28 @@ def _velikost_jako(vzor: str, novy: str) -> str:
     return novy
 
 
-def uprav_vyslovnost(text: str, jazyk: str = ""):
+def uprav_vyslovnost(text: str, jazyk: str = "", model: str = CHATTERBOX):
     """Přepíše text podle slovníčků. Vrací (text, ručních_náhrad, slov_z_Wikislovníku).
 
     Nejdřív ruční pravidla z vyslovnost.json, u české knihy pak háčky
     z Wikislovníku. Ruční pravidlo tak může slovník přebít - 'tichý' přepsané
     na 'tychý' ve slovníku nenajde nic, co by ho vrátilo.
+
+    Higgs má vlastní slovníček a háčky z Wikislovníku nedostává. Česky umí
+    sám a přepis "básňík" by mu jen kazil pravopis.
     """
     if not text:
         return text, 0, 0
 
+    vzor, mapa = (VZOR_HIGGS, MAPA_HIGGS) if model == HIGGS else (VZOR_VYSLOVNOSTI, MAPA_VYSLOVNOSTI)
     rucne = 0
-    if VZOR_VYSLOVNOSTI is not None:
+    if vzor is not None:
         def nahrad(shoda):
             nonlocal rucne
             jmeno = shoda.lastgroup
-            if jmeno not in MAPA_VYSLOVNOSTI:
+            if jmeno not in mapa:
                 return shoda.group(0)
-            holy, cil, predpona = MAPA_VYSLOVNOSTI[jmeno]
+            holy, cil, predpona = mapa[jmeno]
             nalezene = shoda.group(0)
             if predpona:
                 zbytek = nalezene[len(holy):]
@@ -161,10 +174,10 @@ def uprav_vyslovnost(text: str, jazyk: str = ""):
             rucne += 1
             return _velikost_jako(nalezene, novy)
 
-        text = VZOR_VYSLOVNOSTI.sub(nahrad, text)
+        text = vzor.sub(nahrad, text)
 
     z_wiki = 0
-    slovnik = slovnik_cs() if jazyk == "cs" else {}
+    slovnik = slovnik_cs() if jazyk == "cs" and model != HIGGS else {}
     if slovnik:
         def po_slovech(shoda):
             nonlocal z_wiki
@@ -180,15 +193,16 @@ def uprav_vyslovnost(text: str, jazyk: str = ""):
     return text, rucne, z_wiki
 
 
-def otisk_vyslovnosti(jazyk: str = "") -> str:
+def otisk_vyslovnosti(jazyk: str = "", model: str = CHATTERBOX) -> str:
     """Otisk slovníčků - mění zvuk, takže patří do otisku rozdělané knihy.
 
     Wikislovník jen u české knihy. Otisk ostatních jazyků se tím nemění.
     """
     import hashlib
 
-    polozky = "|".join(f"{k}={v}" for k, v in sorted(VYSLOVNOST.items()))
-    if jazyk == "cs" and VYSLOVNOST_CS_PATH.exists():
+    pravidla = VYSLOVNOST_HIGGS if model == HIGGS else VYSLOVNOST
+    polozky = "|".join(f"{k}={v}" for k, v in sorted(pravidla.items()))
+    if jazyk == "cs" and model != HIGGS and VYSLOVNOST_CS_PATH.exists():
         polozky += "|cs=" + hashlib.sha256(VYSLOVNOST_CS_PATH.read_bytes()).hexdigest()
     return hashlib.sha256(polozky.encode("utf-8")).hexdigest()[:16]
 
@@ -313,6 +327,10 @@ DEFAULT_CONFIG = {
     "kontrola_asr": False,
     # T3 v MLX - uplatní se jen na Apple Siliconu, jinde se ignoruje
     "mlx_presnost": MLX_VYPNUTO,
+    # Model hlasu: "chatterbox" nebo "higgs"
+    "model": CHATTERBOX,
+    # Uživatel potvrdil podmínky Higgsu i stažení vah
+    "higgs_souhlas": False,
     # Podrobný průběh je sbalený - okno ukazuje převod a poslech, ne log
     "sbalene_sekce": {"log": True},
     # Barevné schéma: "tmave" nebo "svetle"
@@ -920,7 +938,7 @@ def rozdel_na_bloky(text: str, max_znaku: int = 200) -> list:
     return bloky
 
 
-def priprav_bloky(kapitoly, jazyk: str, max_znaku: int):
+def priprav_bloky(kapitoly, jazyk: str, max_znaku: int, model: str = CHATTERBOX):
     """Kapitoly -> (kapitoly s prvním blokem, bloky, bloky před slovníčkem, ručních náhrad, z Wikislovníku).
 
     Text se dělí na bloky ještě před slovníčkem výslovnosti a ten se použije
@@ -936,7 +954,7 @@ def priprav_bloky(kapitoly, jazyk: str, max_znaku: int):
             continue
         info.append({"nazev": kap.get("nazev") or "", "prvni_blok": len(bloky)})
         for cast in casti:
-            text, kolik, kolik_wiki = uprav_vyslovnost(cast, jazyk)
+            text, kolik, kolik_wiki = uprav_vyslovnost(cast, jazyk, model)
             nahrazeno += kolik
             z_wiki += kolik_wiki
             bloky.append((len(info) - 1, text))
@@ -1051,7 +1069,7 @@ class WavZapisovacRaw:
 
 # Nastavení, bez kterých by druhá půlka knihy zněla jinak než první. Když se
 # změní, navazovat nejde.
-NASTAVENI_HLASU = ("jazyk_textu", "referencni_wav", "exaggeration", "cfg_weight",
+NASTAVENI_HLASU = ("model", "jazyk_textu", "referencni_wav", "exaggeration", "cfg_weight",
                    "temperature", "min_p", "seed", "pauza_ms", "format", "bitrate")
 # Opravy. Změna jen zlepší zbytek knihy, takže navázání neblokuje - do logu
 # se ale vypíše. Ke slovníčkům se do stavu přidává i otisk jejich obsahu.
@@ -1075,6 +1093,8 @@ def otisk_hlasu(cesta_knihy: Path, p: dict, bloky) -> str:
     except Exception:
         h.update(str(cesta_knihy).encode("utf-8"))
     for klic in NASTAVENI_HLASU:
+        if klic == "model" and (p.get(klic) or CHATTERBOX) == CHATTERBOX:
+            continue      # knihy rozdělané před Higgsem tenhle údaj v otisku nemají
         h.update(f"{klic}={p.get(klic)}".encode("utf-8"))
     ref = p.get("referencni_wav")
     if ref and Path(ref).exists():
@@ -1137,8 +1157,8 @@ def posud_navazani(data: dict, zadani: dict):
     if jde:
         drive = data.get("opravy") or {}
         return True, [k for k, v in zadani["opravy"].items() if k in drive and drive[k] != v]
-    ulozene = data.get("parametry") or {}
-    ted = zadani["ulozitelne"]
+    ulozene = {"model": CHATTERBOX, **(data.get("parametry") or {})}
+    ted = {"model": CHATTERBOX, **zadani["ulozitelne"]}
     return False, [k for k in NASTAVENI_HLASU + ("max_znaku",)
                    if k in ulozene and ulozene[k] != ted.get(k)]
 
@@ -2024,6 +2044,8 @@ class _MlxT3:
 
 
 class TtsEngine:
+    model_klic = CHATTERBOX
+
     def __init__(self, log_fn):
         self.log = log_fn
         self.model = None
@@ -2984,6 +3006,8 @@ def _generuj_jednou(engine, text: str, p: dict, index: int, celkem: int, log):
     nejlepší - s kontrolou přepisem ten nejbližší textu, jinak ten, kterému
     šel jen uříznout ocas. Blok se tak kvůli ocasu nikdy nezahodí.
     """
+    if getattr(engine, "model_klic", CHATTERBOX) == HIGGS:
+        return _generuj_jednou_higgs(engine, text, p, index, celkem, log)
     kandidati = []                  # (vzorky, vada)
     kontrola = bool(p.get("kontrola_asr"))
     jazyk = (p.get("jazyk_textu") or "").split("|")[0]
@@ -3077,6 +3101,38 @@ def _generuj_jednou(engine, text: str, p: dict, index: int, celkem: int, log):
     poradi = {"": 0, "ocas": 1, "ticho": 2, "pomaly": 2, "dlouhy": 2,
               "opakovani": 2, "nedocteno": 3}
     return min(reversed(kandidati), key=lambda k: poradi[k[1]])
+
+
+def _generuj_jednou_higgs(engine, text: str, p: dict, index: int, celkem: int, log):
+    """Totéž pro Higgs, jen s pojistkou proti zjevně vadnému bloku.
+
+    Filtry a kontroly výš opravují chyby Chatterboxu. Higgs je nedělá a čte
+    pomaleji, takže by u něj jen planě poplašily: na 90 blocích bez slyšitelné
+    vady hlásila kontrola opakování 11 nálezů. Zůstává prázdný blok, blok
+    uříznutý na stropu délky a dlouhý úsek bez řeči.
+    """
+    posledni = None, ""
+    for pokus in range(1, 4):
+        try:
+            vzorky = engine.generuj(text, p["referencni_wav"], p["exaggeration"],
+                                    p["cfg_weight"], p["temperature"])
+        except Exception as chyba:
+            log(T("log_pokus", index, celkem, pokus, chyba))
+            continue
+        delka = len(vzorky) / float(engine.sr)
+        if delka < 0.05:
+            log(T("log_prazdny", index, celkem))
+            continue
+        _, ticho = rozbor_reci(vzorky, engine.sr)
+        if engine.uriznuto:
+            log(T("log_dlouhy", index, celkem, delka, len(text)))
+            posledni = vzorky, "dlouhy"
+        elif ticho > MAX_BEZ_RECI_S:
+            log(T("log_ticho", index, celkem, ticho))
+            posledni = vzorky, "ticho"
+        else:
+            return vzorky, ""
+    return posledni
 
 
 # Vady, které po uříznutí nezmizí - s takovým pokusem se blok raději rozdělí.
@@ -3703,49 +3759,53 @@ class DialogPokrocile(tk.Toplevel):
                         state="disabled" if zamceno else "normal").grid(row=radek[0], column=1, sticky="w")
             radek[0] += 1
 
-        posuvnik(T("lab_expresivita"), app.var_exag, 0.25, 1.0)
-        posuvnik(T("lab_cfg"), app.var_cfg, 0.0, 1.0)
+        higgs = app._klic_modelu() == HIGGS      # ten z toho umí jen teplotu
+        if not higgs:
+            posuvnik(T("lab_expresivita"), app.var_exag, 0.25, 1.0)
+            posuvnik(T("lab_cfg"), app.var_cfg, 0.0, 1.0)
         posuvnik(T("lab_teplota"), app.var_temp, 0.05, 1.5)
-        posuvnik(T("lab_min_p"), app.var_min_p, 0.0, 0.30)
+        if not higgs:
+            posuvnik(T("lab_min_p"), app.var_min_p, 0.0, 0.30)
         tk.Frame(ramec, height=1, bg=b["linka"]).grid(row=radek[0], column=0, columnspan=3,
                                                        sticky="ew", pady=px(12))
         radek[0] += 1
         cislo(T("lab_znaku"), app.var_max_znaku, 80, 400, 10)
         cislo(T("lab_pauza_ms"), app.var_pauza, 0, 2000, 50)
         cislo(T("lab_seed"), app.var_seed, 0, 999999, 1)
-        cislo(T("lab_pracovniku"), app.var_pracovniku, 0, 4, 1)
-        popisek(T("lab_zarizeni"))
-        ttk.Combobox(ramec, textvariable=app.var_zarizeni, width=7, values=["auto", "cuda", "cpu"],
-                     state="disabled" if zamceno else "readonly").grid(row=radek[0], column=1, sticky="w")
-        radek[0] += 1
-        # Na Windows ani CUDA se MLX neuplatní, takže se tam volba vůbec nenabízí.
-        if mlx_mozny():
-            popisek(T("lab_mlx"))
-            ttk.Combobox(ramec, textvariable=app.var_mlx_presnost, width=7,
-                         values=list(MLX_VOLBY),
-                         state="disabled" if zamceno else "readonly").grid(
-                row=radek[0], column=1, sticky="w")
+        if not higgs:
+            cislo(T("lab_pracovniku"), app.var_pracovniku, 0, 4, 1)
+            popisek(T("lab_zarizeni"))
+            ttk.Combobox(ramec, textvariable=app.var_zarizeni, width=7, values=["auto", "cuda", "cpu"],
+                         state="disabled" if zamceno else "readonly").grid(row=radek[0], column=1, sticky="w")
             radek[0] += 1
-            tk.Label(ramec, text=T("hint_mlx"), font=f["popis"], bg=b["panel"],
-                     fg=b["tlumeny"], anchor="w", justify="left",
-                     wraplength=px(420)).grid(row=radek[0], column=0, columnspan=3,
-                                              sticky="w", pady=(px(6), 0))
-            radek[0] += 1
+            # Na Windows ani CUDA se MLX neuplatní, takže se tam volba vůbec nenabízí.
+            if mlx_mozny():
+                popisek(T("lab_mlx"))
+                ttk.Combobox(ramec, textvariable=app.var_mlx_presnost, width=7,
+                             values=list(MLX_VOLBY),
+                             state="disabled" if zamceno else "readonly").grid(
+                    row=radek[0], column=1, sticky="w")
+                radek[0] += 1
+                tk.Label(ramec, text=T("hint_mlx"), font=f["popis"], bg=b["panel"],
+                         fg=b["tlumeny"], anchor="w", justify="left",
+                         wraplength=px(420)).grid(row=radek[0], column=0, columnspan=3,
+                                                  sticky="w", pady=(px(6), 0))
+                radek[0] += 1
 
-        tk.Frame(ramec, height=1, bg=b["linka"]).grid(row=radek[0], column=0, columnspan=3,
-                                                       sticky="ew", pady=px(12))
-        radek[0] += 1
-        volba = tk.Frame(ramec, bg=b["panel"])
-        volba.grid(row=radek[0], column=0, columnspan=3, sticky="w")
-        Chip(volba, T("lab_kontrola_asr"), app.var_kontrola_asr, font=f["maly"]).pack(side="left")
-        radek[0] += 1
-        tk.Label(ramec, text=T("hint_asr_stazeno") if asr_stazeny() else T("hint_asr_stahne", ASR_GB),
-                 font=f["popis"], bg=b["panel"], fg=b["tlumeny"], anchor="w", justify="left",
-                 wraplength=px(420)).grid(row=radek[0], column=0, columnspan=3, sticky="w", pady=(px(6), 0))
-        radek[0] += 1
-        if zamceno:
-            for dite in volba.winfo_children():
-                dite.povol(False)
+            tk.Frame(ramec, height=1, bg=b["linka"]).grid(row=radek[0], column=0, columnspan=3,
+                                                           sticky="ew", pady=px(12))
+            radek[0] += 1
+            volba = tk.Frame(ramec, bg=b["panel"])
+            volba.grid(row=radek[0], column=0, columnspan=3, sticky="w")
+            Chip(volba, T("lab_kontrola_asr"), app.var_kontrola_asr, font=f["maly"]).pack(side="left")
+            radek[0] += 1
+            tk.Label(ramec, text=T("hint_asr_stazeno") if asr_stazeny() else T("hint_asr_stahne", ASR_GB),
+                     font=f["popis"], bg=b["panel"], fg=b["tlumeny"], anchor="w", justify="left",
+                     wraplength=px(420)).grid(row=radek[0], column=0, columnspan=3, sticky="w", pady=(px(6), 0))
+            radek[0] += 1
+            if zamceno:
+                for dite in volba.winfo_children():
+                    dite.povol(False)
 
         Tlacitko(ramec, T("btn_zavrit"), self.destroy, font=f["pole"], padx=px(16), pady=px(8)).grid(
             row=radek[0], column=0, columnspan=3, sticky="e", pady=(px(18), 0))
@@ -4027,7 +4087,10 @@ class DialogOprava(tk.Toplevel):
 
     def _parametry(self) -> dict:
         # Hlas knihy z mapy, jinak (u dohledaných souborů) to, co je v okně
-        return {**self.app._posbirej_parametry(), **(self.hlavicka.get("parametry") or {})}
+        z_mapy = self.hlavicka.get("parametry") or {}
+        if z_mapy:
+            z_mapy = {"model": CHATTERBOX, **z_mapy}
+        return {**self.app._posbirej_parametry(), **z_mapy}
 
     def _generuj(self):
         text = self.text.get("1.0", "end").strip()
@@ -4035,13 +4098,13 @@ class DialogOprava(tk.Toplevel):
             return
         z = self.zaznamy[self.aktualni]
         p = self._parametry()
+        if not self.app._higgs_pripraven(p, self):
+            return
         self._pracuje(True, T("oprava_generuji"))
 
         def prace():
             try:
-                engine = self.app.engine
-                engine.nacti_model(p["zarizeni"], p["jazyk_textu"], p.get("rychly_dekoder", False),
-                                   p.get("mlx_presnost", MLX_VYPNUTO))
+                engine = self.app.engine_pro(p)
                 nastav_seed(int(time.time() * 1000) % 999983)
                 vzorky, _vynechano = generuj_blok(engine, text, p, z["blok"], z["blok"],
                                                   self.app.log_z_vlakna)
@@ -4136,6 +4199,7 @@ class Aplikace(tk.Tk):
         self.stop_event = threading.Event()
         self.pause_event = threading.Event()
         self.engine = TtsEngine(self.log_z_vlakna)
+        self.higgs = None        # běžící proces s Higgsem (higgs_klient.Proces)
 
         self.bloky = []          # (index_kapitoly, text_bloku)
         self.bloky_puvodni = []  # texty bloků před slovníčkem výslovnosti - do otisku
@@ -4222,6 +4286,8 @@ class Aplikace(tk.Tk):
             "kontrola_asr": bool(self.var_kontrola_asr.get()),
             "mlx_presnost": self.var_mlx_presnost.get(),
             "seed": int(self.var_seed.get() or 0),
+            "model": self._klic_modelu(),
+            "higgs_souhlas": bool(self.config_data.get("higgs_souhlas")),
             "jazyk_textu": self._klic_jazyka_textu(),
             "zarizeni": self.var_zarizeni.get(),
             "testovaci_veta": self.var_test_veta.get(),
@@ -4263,8 +4329,76 @@ class Aplikace(tk.Tk):
         slozka = CACHE_DIR / "hub" / ("models--" + j["repo"].replace("/", "--"))
         return slozka.is_dir() and any(slozka.rglob("*.safetensors"))
 
+    # ------------------------------------------------------------------
+    #  Model hlasu
+    # ------------------------------------------------------------------
+    def _klic_modelu(self) -> str:
+        return next((k for k, nazev in NAZVY_MODELU.items() if nazev == self.var_model.get()), CHATTERBOX)
+
+    def _pri_zmene_modelu(self):
+        """Každý model má vlastní slovníček, takže se bloky musí připravit znovu."""
+        self._popis_jazyka()
+        self._po_zmene_nastaveni()
+        if self.bloky and not self.bezi:
+            self.nacti_a_priprav(tise=True)
+
+    def _higgs_pripraven(self, p: dict, rodic=None) -> bool:
+        """Má Higgs vše, co potřebuje? Napoprvé ukáže podmínky a velikost stahování."""
+        if p.get("model") != HIGGS:
+            return True
+        rodic = rodic or self
+        hlas = p.get("referencni_wav")
+        if not higgs_klient.mozny():
+            messagebox.showerror(T("dlg_higgs"), T("err_higgs_cuda"), parent=rodic)
+            return False
+        if not (hlas and Path(hlas).exists()):
+            # Bez nahrávky si model pro každý blok vymyslí jiný hlas
+            messagebox.showwarning(T("dlg_higgs"), T("dlg_higgs_hlas"), parent=rodic)
+            return False
+        stazeno = higgs_klient.prostredi_hotove() and higgs_klient.vahy_stazene(CACHE_DIR)
+        if self.config_data.get("higgs_souhlas") and stazeno:
+            return True
+        text = T("dlg_higgs_podminky") + ("" if stazeno else T("dlg_higgs_stazeni", higgs_klient.VELIKOST_GB))
+        if not messagebox.askyesno(T("dlg_higgs"), text, parent=rodic):
+            return False
+        self.config_data["higgs_souhlas"] = True
+        return True
+
+    def higgs_proces(self, p: dict, max_znaku: int = 0):
+        """Běžící proces s Higgsem pro daný hlas. Volá se z pracovního vlákna."""
+        klic = higgs_klient.klic_procesu(p, max(max_znaku, int(self.config_data.get("max_znaku") or 200)))
+        if self.higgs is not None and self.higgs.klic == klic and self.higgs.zije():
+            return self.higgs
+        self._ukonci_higgs()
+        self.engine.uvolni()               # dva modely se na kartu nevejdou
+        higgs_klient.priprav_prostredi(self.log_z_vlakna)
+        stazeno = higgs_klient.vahy_stazene(CACHE_DIR)
+        self.higgs = higgs_klient.Proces(klic, CACHE_DIR, HLASY_DIR / "prepisy", self.log_z_vlakna)
+        with contextlib.nullcontext() if stazeno else self.engine._hlaseni_stahovani(NAZVY_MODELU[HIGGS]):
+            self.higgs.pockej()
+        return self.higgs
+
+    def _ukonci_higgs(self):
+        if self.higgs is not None:
+            self.higgs.ukonci()
+            self.higgs = None
+
+    def engine_pro(self, p: dict):
+        """Načtený model podle nastavení, pro zkoušku hlasu i opravu úseku."""
+        if p.get("model") == HIGGS:
+            return higgs_klient.Engine(self.higgs_proces(p), p.get("seed") or 0)
+        self._ukonci_higgs()
+        self.engine.nacti_model(p["zarizeni"], p["jazyk_textu"], p.get("rychly_dekoder", False),
+                                p.get("mlx_presnost", MLX_VYPNUTO))
+        return self.engine
+
     def _popis_jazyka(self):
         """Krátká věta o tom, co zvolený jazyk obnáší - stažení, kvalita, rizika."""
+        if self._klic_modelu() == HIGGS:
+            self._jazyk_stazeny = higgs_klient.vahy_stazene(CACHE_DIR)
+            self.var_jazyk_info.set(T("jaz_stazeno_gb" if self._jazyk_stazeny else "jaz_stahne",
+                                      higgs_klient.VELIKOST_GB))
+            return
         j = jazyk_podle_klice(self._klic_jazyka_textu())
         self._jazyk_stazeny = True
         if j.get("zdroj") != "finetune":
@@ -4304,6 +4438,10 @@ class Aplikace(tk.Tk):
         self.var_kontrola_asr = tk.BooleanVar(value=c["kontrola_asr"])
         self.var_mlx_presnost = tk.StringVar(value=c["mlx_presnost"])
         self.var_seed = tk.IntVar(value=c["seed"])
+        model = c["model"] if c["model"] in NAZVY_MODELU else CHATTERBOX
+        if model == HIGGS and not higgs_klient.mozny():
+            model = CHATTERBOX
+        self.var_model = tk.StringVar(value=NAZVY_MODELU[model])
         self.var_jazyk_textu = tk.StringVar(value=self._nazev_jazyka_textu(c["jazyk_textu"]))
         self.var_zarizeni = tk.StringVar(value=c["zarizeni"])
         self.var_test_veta = tk.StringVar(value=c["testovaci_veta"])
@@ -4321,7 +4459,7 @@ class Aplikace(tk.Tk):
                          self.var_vystup_nazev, self.var_format, self.var_bitrate,
                          self.var_obalka, self.var_lupance, self.var_orez,
                          self.var_rychly_dekoder, self.var_mlx_presnost,
-                         self.var_pauza, self.var_jazyk_textu):
+                         self.var_pauza, self.var_jazyk_textu, self.var_model):
             promenna.trace_add("write", lambda *_a: self._po_zmene_nastaveni())
         self.var_vystup_slozka.trace_add("write", lambda *_a: self._odlozene_rozdelane())
 
@@ -4362,8 +4500,8 @@ class Aplikace(tk.Tk):
         hlavicka = tk.Frame(self, bg=b["panel"], padx=px(18), pady=px(8))
         hlavicka.pack(side="top", fill="x")
         tk.Label(hlavicka, text=T("znacka"), font=f["logo"], bg=b["panel"], fg=b["text"]).pack(side="left")
-        tk.Label(hlavicka, text=T("podtitul", VERSION), font=f["verze"], bg=b["panel"],
-                 fg=b["tlumeny"]).pack(side="left", padx=(px(12), 0))
+        self.lbl_podtitul = tk.Label(hlavicka, font=f["verze"], bg=b["panel"], fg=b["tlumeny"])
+        self.lbl_podtitul.pack(side="left", padx=(px(12), 0))
         vyber = ttk.Combobox(hlavicka, textvariable=self.var_jazyk, width=9, state="readonly",
                              values=[JAZYKY[k] for k in ("en", "cs")])
         vyber.pack(side="right")
@@ -4491,6 +4629,14 @@ class Aplikace(tk.Tk):
         self.lbl_kniha_cesta = ZkracenyPopisek(self._radek_pod(s), f["popis"], bg=b["panel"], fg=b["tlumeny"])
         self.lbl_kniha_cesta.grid(row=0, column=0, sticky="ew")
 
+        if higgs_klient.mozny():
+            pole = self._pole(s, T("lab_model"), vnitrni_okraj=False)
+            vyber = ttk.Combobox(pole, textvariable=self.var_model, state="readonly",
+                                 values=list(NAZVY_MODELU.values()), width=1)
+            vyber.grid(row=0, column=0, sticky="ew")
+            vyber.bind("<<ComboboxSelected>>", lambda _u: self._pri_zmene_modelu())
+            self._zamknout(vyber)
+
         pole = self._pole(s, T("lab_jazyk_textu"), vnitrni_okraj=False)
         vyber = ttk.Combobox(pole, textvariable=self.var_jazyk_textu, state="readonly",
                              values=self._nabidka_jazyku(), width=1)
@@ -4566,9 +4712,15 @@ class Aplikace(tk.Tk):
     def _preskladej_chipy(self):
         """Tk nezná zalamování jako flex-wrap, chipy se proto rozmisťují ručně."""
         ramec = self.ramec_chipu
+        # Filtry a rychlý dekodér patří k Chatterboxu, u Higgsu nic nedělají
+        higgs = self._klic_modelu() == HIGGS
+        videt = [c for c in self.chipy if not (higgs and c in self.chipy[1:4])]
+        for chip in self.chipy:
+            if chip not in videt:
+                chip.place_forget()
         sirka, mezera = max(ramec.winfo_width(), 1), self.px(8)
         x = y = vyska_radku = 0
-        for chip in self.chipy:
+        for chip in videt:
             w, h = chip.winfo_reqwidth(), chip.winfo_reqheight()
             if x and x + w > sirka:
                 x, y, vyska_radku = 0, y + vyska_radku + mezera, 0
@@ -5118,6 +5270,7 @@ class Aplikace(tk.Tk):
         slozka = self.var_vystup_slozka.get().strip('" ')
         mp3 = self.var_format.get() == "MP3"
 
+        self.lbl_podtitul.configure(text=T("podtitul", self._klic_modelu(), VERSION))
         self.lbl_kniha.nastav(Path(kniha).name if kniha else T("zadna_kniha"))
         self.lbl_kniha.configure(fg=b["text"] if kniha else b["tlumeny"])
         self.lbl_kniha_cesta.nastav(str(Path(kniha).parent) if kniha else "")
@@ -5148,10 +5301,11 @@ class Aplikace(tk.Tk):
             self.lbl_velikost.configure(text="")
         for chip in self.chipy:
             chip.obarvi()
+        self._preskladej_chipy()
 
         vystup = f"MP3 {self.var_bitrate.get()}" if mp3 else "WAV"
         casti = [Path(kniha).name if kniha else T("zadna_kniha"),
-                 Path(hlas).name if hlas else T("vychozi_hlas"), vystup]
+                 Path(hlas).name if hlas else T("vychozi_hlas"), self.var_model.get(), vystup]
         self.lbl_souhrn.nastav("   ·   ".join(casti))
 
         if self.bloky:
@@ -5172,11 +5326,12 @@ class Aplikace(tk.Tk):
         return sum(self._odhady_kapitol())
 
     def _odhady_kapitol(self) -> list:
-        """Délka kapitol podle textu - čte se 13,5 znaku za sekundu plus pauzy."""
+        """Délka kapitol podle textu - Chatterbox čte 13,5 znaku za sekundu, Higgs 11,5, plus pauzy."""
+        rychlost = 11.5 if self._klic_modelu() == HIGGS else 13.5
         pauza = max(0, int(self.var_pauza.get() or 0)) / 1000.0
         odhady = [0.0] * len(self.kapitoly)
         for kap_i, text in self.bloky:
-            odhady[kap_i] += len(text) / 13.5 + pauza
+            odhady[kap_i] += len(text) / rychlost + pauza
         return odhady
 
     def otevri_pokrocile(self):
@@ -5666,7 +5821,7 @@ class Aplikace(tk.Tk):
             # Každý blok si nese index kapitoly, ze které pochází - podle toho
             # se pak výstup rozpadne na soubory.
             self.kapitoly, self.bloky, self.bloky_puvodni, nahrazeno, z_wiki = priprav_bloky(
-                kapitoly, self._kod_jazyka_textu(), max_znaku)
+                kapitoly, self._kod_jazyka_textu(), max_znaku, self._klic_modelu())
 
             if not self.bloky:
                 raise ValueError("Text se nepodařilo rozdělit na bloky.")
@@ -5685,7 +5840,8 @@ class Aplikace(tk.Tk):
             if self.ma_kapitoly:
                 self.log(T("log_kapitoly", len(self.kapitoly)))
             if nahrazeno:
-                self.log(T("log_vyslovnost", nahrazeno, len(VYSLOVNOST)))
+                self.log(T("log_vyslovnost", nahrazeno, len(
+                    VYSLOVNOST_HIGGS if self._klic_modelu() == HIGGS else VYSLOVNOST)))
             if z_wiki:
                 self.log(T("log_vyslovnost_cs", z_wiki))
             self.log(T("log_ukazka_bloku", self.bloky[0][1][:120]))
@@ -5713,34 +5869,36 @@ class Aplikace(tk.Tk):
             messagebox.showwarning(T("dlg_chybi_text"), T("dlg_zadejte"))
             return
 
+        parametry = self._posbirej_parametry()
+        if not self._higgs_pripraven(parametry):
+            return
         self.btn_test.povol(False)
         self.var_stav.set(T("stav_ukazka"))
         self._uloz_config()
 
-        parametry = self._posbirej_parametry()
         vlakno = threading.Thread(target=self._worker_test, args=(veta, parametry), daemon=True)
         vlakno.start()
 
     def _worker_test(self, veta: str, p: dict):
         vystup = None
         try:
-            self.engine.nacti_model(p["zarizeni"], p["jazyk_textu"], p.get("rychly_dekoder", False),
-                                    p.get("mlx_presnost", MLX_VYPNUTO))
-            nastav_seed(p["seed"])
+            engine = self.engine_pro(p)
+            if p.get("model") != HIGGS:
+                nastav_seed(p["seed"])
 
             self.log_z_vlakna(T("log_generuji_uk"))
             start = time.time()
-            vzorky = self.engine.generuj(veta, p["referencni_wav"], p["exaggeration"],
-                                         p["cfg_weight"], p["temperature"],
-                                         p.get("min_p", 0.05))
+            vzorky = engine.generuj(veta, p["referencni_wav"], p["exaggeration"],
+                                    p["cfg_weight"], p["temperature"],
+                                    p.get("min_p", 0.05))
 
             vystup = TEMP_DIR / "test_hlasu.wav"
-            zapisovac = WavZapisovac(vystup, self.engine.sr)
+            zapisovac = WavZapisovac(vystup, engine.sr)
             zapisovac.zapis(vzorky)
             zapisovac.zavri()
 
             self.log_z_vlakna(T("log_ukazka_hotova", time.time() - start,
-                                len(vzorky) / self.engine.sr, vystup))
+                                len(vzorky) / engine.sr, vystup))
         except Exception as chyba:
             vystup = None
             self.log_z_vlakna(T("log_chyba_test", chyba))
@@ -5765,6 +5923,7 @@ class Aplikace(tk.Tk):
             "mlx_presnost": self.var_mlx_presnost.get(),
             "seed": int(self.var_seed.get() or 0),
             "zarizeni": self.var_zarizeni.get(),
+            "model": self._klic_modelu(),
             "jazyk_textu": self._klic_jazyka_textu(),
             "pauza_ms": int(self.var_pauza.get()),
             "format": self.var_format.get(),
@@ -5775,6 +5934,7 @@ class Aplikace(tk.Tk):
 
     # Popisky nastavení pro hlášky o tom, co se od přerušení změnilo
     NAZVY_NASTAVENI = {
+        "model": "lab_model",
         "jazyk_textu": "lab_jazyk_textu", "referencni_wav": "nazev_hlas",
         "exaggeration": "lab_expresivita", "cfg_weight": "lab_cfg", "temperature": "lab_teplota",
         "min_p": "lab_min_p", "seed": "lab_seed", "pauza_ms": "lab_pauza_ms",
@@ -5831,8 +5991,13 @@ class Aplikace(tk.Tk):
             ("mlx_presnost", self.var_mlx_presnost, str),
         ]
         # Kniha uložená dřív, než rychlý dekodér nebo MLX existovaly, vznikla bez nich
-        parametry = {"rychly_dekoder": False, "mlx_presnost": MLX_VYPNUTO, **parametry}
+        parametry = {"rychly_dekoder": False, "mlx_presnost": MLX_VYPNUTO,
+                     "model": CHATTERBOX, **parametry}
         zmeneno = []
+        nazev = NAZVY_MODELU.get(parametry["model"])
+        if nazev and self.var_model.get() != nazev:
+            self.var_model.set(nazev)
+            zmeneno.append("model")
         for klic, promenna, typ in mapovani:
             if klic not in parametry:
                 continue
@@ -5877,6 +6042,8 @@ class Aplikace(tk.Tk):
         if parametry["format"] == "MP3" and not najdi_ffmpeg():
             messagebox.showwarning(T("dlg_ffmpeg"), T("dlg_ffmpeg_text"))
             parametry["format"] = "WAV"
+        if not self._higgs_pripraven(parametry):
+            return
         cesta_knihy = Path(self.var_vstup.get().strip('" '))
         texty = [b for _, b in self.bloky]
         kod = (parametry.get("jazyk_textu") or "").split("|")[0]
@@ -5885,7 +6052,7 @@ class Aplikace(tk.Tk):
         parametry["otisk_po_slovnicku"] = otisk_hlasu(cesta_knihy, parametry, texty)
         parametry["otisk_verze_1"] = otisk_verze_1(cesta_knihy, parametry, len(texty))
         parametry["opravy"] = {**{k: parametry.get(k) for k in NASTAVENI_OPRAV},
-                               "slovnik": otisk_vyslovnosti(kod)}
+                               "slovnik": otisk_vyslovnosti(kod, parametry["model"])}
         parametry["zdroj"] = self.var_vstup.get().strip('" ')
         parametry["ulozitelne"] = {k: v for k, v in parametry.items()
                                    if k not in ("otisk_hlasu", "otisk_po_slovnicku", "otisk_verze_1",
@@ -5998,7 +6165,14 @@ class Aplikace(tk.Tk):
             # O souběhu se rozhoduje dřív, než se cokoli načte. Při dávkování
             # si model drží jen pracovníci - rodič by jím zbytečně blokoval
             # paměť, kterou by jinak dostal další proces.
-            pocet = int(p.get("pracovniku") or 0) or doporuceny_pocet_pracovniku()
+            higgs = p.get("model") == HIGGS
+            if higgs:
+                # Jeden proces s více bloky v dávce - viz higgs_pracovnik.py
+                proces = self.higgs_proces(p, p["ulozitelne"]["max_znaku"])
+                pool = higgs_klient.Pool(proces, generuj_blok, self.log_z_vlakna)
+            else:
+                self._ukonci_higgs()
+            pocet = 1 if higgs else int(p.get("pracovniku") or 0) or doporuceny_pocet_pracovniku()
             if pocet > 1:
                 self.log_z_vlakna(T("log_pool_start", pocet, volna_vram_gb()))
                 if p.get("rychly_dekoder"):
@@ -6026,7 +6200,8 @@ class Aplikace(tk.Tk):
                 sr = self.engine.sr
             else:
                 sr = pool.sr
-            nastav_seed(p["seed"])
+            if not higgs:
+                nastav_seed(p["seed"])
 
             celkem = len(bloky)
             znaku_celkem = sum(len(b) for _, b in bloky)
@@ -6094,6 +6269,8 @@ class Aplikace(tk.Tk):
                 popis = self.kapitoly[kap_i].get("nazev") or wav.stem
                 meta = {"title": popis, "album": self.nazev_vystupu or zaklad.stem,
                         "track": str(kap_i + 1), "genre": "Audiobook"}
+                if higgs:
+                    meta["comment"] = higgs_klient.UVEDENI
                 if prevod_na_mp3(wav, mp3, p["bitrate"], meta, obalka_cesta):
                     wav.unlink(missing_ok=True)       # WAV už není k ničemu
                     self.fronta.put(("prejmenovano", (str(wav), str(mp3))))
@@ -6203,7 +6380,7 @@ class Aplikace(tk.Tk):
                     self.log_z_vlakna(T("log_mp3"))
                     mp3 = jediny_wav.with_suffix(".mp3")
                     meta = {"title": self.nazev_vystupu or zaklad.stem, "genre": "Audiobook",
-                            "comment": "Vytvořeno pomocí Chatterbox TTS"}
+                            "comment": higgs_klient.UVEDENI if higgs else "Vytvořeno pomocí Chatterbox TTS"}
                     if prevod_na_mp3(jediny_wav, mp3, p["bitrate"], meta, obalka_cesta):
                         jediny_wav.unlink(missing_ok=True)   # při MP3 WAV neuchováváme
                         self.fronta.put(("prejmenovano", (str(jediny_wav), str(mp3))))
@@ -6237,6 +6414,8 @@ class Aplikace(tk.Tk):
             self.fronta.put(("hotovo", str(vysledek)))
 
         except Exception as chyba:
+            if pool is not None:
+                pool.ukonci()
             if getattr(self, "_zapisovac", None) is not None:
                 self._zapisovac.zavri()
                 self._zapisovac = None
@@ -6397,12 +6576,14 @@ class Aplikace(tk.Tk):
 
         self.prehravac.zastav()
         self._uloz_config()
+        self._ukonci_higgs()
         self.destroy()
 
     def _pockej_na_vlakno(self, zbyva_pokusu: int = 300):
         if self.vlakno is not None and self.vlakno.is_alive() and zbyva_pokusu > 0:
             self.after(200, lambda: self._pockej_na_vlakno(zbyva_pokusu - 1))
         else:
+            self._ukonci_higgs()
             self.destroy()
 
 

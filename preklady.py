@@ -36,7 +36,7 @@ TEXTY = {
     # ---------------- Okno a sekce ----------------
     "app_nazev":        ("Audiobookery", "Audiobookery"),
     "znacka":           ("audiobookery", "audiobookery"),
-    "podtitul":         ("chatterbox · v{0}", "chatterbox · v{0}"),
+    "podtitul":         ("{0} · v{1}", "{0} · v{1}"),
 
     # ---------------- Tlačítka ----------------
     "btn_vybrat":       ("browse", "vybrat"),
@@ -59,6 +59,7 @@ TEXTY = {
     "lab_min_p":        ("min_p (tail cut)", "min_p (ořez ocasu)"),
     "lab_seed":         ("seed", "seed"),
     "lab_zarizeni":     ("device", "zařízení"),
+    "lab_model":        ("Voice model", "Model hlasu"),
     "lab_jazyk_textu":  ("Book language", "Jazyk knihy"),
     "jaz_zakladni":     ("built into the base model, nothing to download",
                          "je v základním modelu, nic se nestahuje"),
@@ -320,6 +321,37 @@ TEXTY = {
                          "Turn it off in advanced settings or try again.",
                          "Rychlý dekodér se nepodařilo načíst ({0}). "
                          "Vypněte ho v pokročilém nastavení, nebo to zkuste znovu."),
+    # ---------------- Higgs ----------------
+    "dlg_higgs":        ("Higgs Audio v3", "Higgs Audio v3"),
+    "dlg_higgs_hlas":   ("Higgs needs a voice recording. Without one it makes up a different voice for every block.",
+                         "Higgs potřebuje nahrávku hlasu. Bez ní si pro každý blok vymyslí jiný."),
+    "dlg_higgs_podminky": ("Higgs Audio v3 comes with its own licence:\n\n"
+                           "• non-commercial use only\n"
+                           "• you may clone a real person's voice only with their explicit consent\n\n"
+                           "The full text is at huggingface.co/multimodalart/higgs-audio-v3-tts-4b-transformers.\n\n"
+                           "Do you accept these terms?",
+                           "Higgs Audio v3 má vlastní licenci:\n\n"
+                           "• jen pro nekomerční použití\n"
+                           "• hlas skutečného člověka smíte klonovat jen s jeho výslovným souhlasem\n\n"
+                           "Celé znění je na huggingface.co/multimodalart/higgs-audio-v3-tts-4b-transformers.\n\n"
+                           "Souhlasíte s těmito podmínkami?"),
+    "dlg_higgs_stazeni": ("\n\nThe model will be downloaded now, about {0:.1f} GB.",
+                          "\n\nModel se teď stáhne, má zhruba {0:.1f} GB."),
+    "log_higgs_prostredi": ("Setting up a separate environment for Higgs, this takes a few minutes...",
+                            "Připravuji pro Higgs vlastní prostředí, potrvá to pár minut..."),
+    "log_higgs_nacitam": ("Loading Higgs Audio v3...", "Načítám Higgs Audio v3..."),
+    "log_higgs_prepis": ("Voice recording transcribed to {0}. If it is wrong, fix it there, Higgs reads from it.",
+                         "Nahrávka hlasu přepsána do {0}. Kdyby přepis neseděl, opravte ho tam, Higgs se jím řídí."),
+    "log_higgs_pripraven": ("Higgs ready, generating {0} blocks at once ({1:.1f} GB VRAM).",
+                            "Higgs připraven, generuje {0} bloky naráz ({1:.1f} GB VRAM)."),
+    "err_higgs":        ("Higgs failed: {0}", "Higgs selhal: {0}"),
+    "err_higgs_pamet":  ("Higgs does not fit into the free GPU memory. It needs about 9 GB, close other programs using the card.",
+                         "Higgs se nevejde do volné paměti karty. Potřebuje asi 9 GB, zavřete ostatní programy, které kartu používají."),
+    "err_higgs_cuda":   ("Higgs needs an NVIDIA card with about 10 GB of memory.",
+                         "Higgs potřebuje kartu NVIDIA s asi 10 GB paměti."),
+    "err_higgs_prostredi": ("The Higgs environment could not be installed: {0}",
+                            "Prostředí pro Higgs se nepodařilo nainstalovat: {0}"),
+
     "log_mlx_t3":       ("T3 running on the GPU cores through MLX, {0} backbone.",
                          "T3 běží přes MLX na grafických jádrech, backbone {0}."),
     "err_mlx":          ("T3 on MLX could not be started ({0}). "

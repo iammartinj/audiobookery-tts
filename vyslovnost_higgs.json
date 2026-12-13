@@ -1,0 +1,4 @@
+{
+  "_comment": "Pravidla výslovnosti pro model Higgs. Zápis je stejný jako ve vyslovnost.json, ale pravidla se nesdílejí: ta tamní opravují chyby Chatterboxu, které Higgs nedělá.",
+  "nahrady": {}
+}

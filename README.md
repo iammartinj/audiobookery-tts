@@ -21,6 +21,7 @@ no cloud service, no account, and no per-character billing. Built on
 - Generates speech in **29 selectable languages** — 23 built into the base model,
   6 more through community checkpoints downloaded on demand
 - **Clones a voice** from a short reference recording
+- Optional second voice model, [**Higgs Audio v3**](#higgs-audio-v3), for non-commercial use
 - **Plays while it converts**, so you can start listening before the book is done
 - Writes one WAV as it goes, optionally converts to MP3 with an embedded cover
 - Generates a **cover image** from the book title, entirely offline
@@ -638,6 +639,44 @@ weights were never trained on Czech, though — that is what the fine-tune fixes
 The same reasoning applies to Slovak, Bulgarian, Hungarian, Romanian, Tamil and
 Vietnamese: the tokens are there, waiting for someone to train them.
 
+## Higgs Audio v3
+
+*Voice model* above the book language switches from Chatterbox to
+[Higgs Audio v3](https://huggingface.co/multimodalart/higgs-audio-v3-tts-4b-transformers),
+a 4B model by Boson AI. Chatterbox stays the default. In a listening comparison
+on Czech, Higgs read more naturally and without the slips Chatterbox made; other
+languages have not been tested here.
+
+| | |
+|---|---|
+| GPU | NVIDIA with 11 GB or more, nearly all of it free (peak 10.8 GB in use, desktop included) |
+| Speed | **3.7× realtime** on an RTX 2080 Ti, four blocks at once |
+| Disk | about 9.5 GB of weights, plus 200 MB for its own environment |
+| Voice recording | required; without one the voice would change with every block |
+
+**Licence.** The model is for research and non-commercial use only, and cloning
+a real person's voice needs that person's explicit consent. The app shows the
+terms before the first use. See [NOTICE.md](NOTICE.md).
+
+**How it runs.** Higgs needs a newer `transformers` than Chatterbox allows, so it
+lives in a separate process with its own `.venv-higgs`, set up on first use. The
+process ends after a conversion and gives the GPU memory back; after a voice
+test or a repair it stays for three minutes. With less free memory it generates
+fewer blocks at once. Close other programs that use the card before starting.
+
+**The voice recording is transcribed** by Whisper and the text saved to
+`hlasy/prepisy/`. Higgs follows it, so correct the file if it is wrong. Only the
+first 20 seconds of the recording are used.
+
+**What is switched off.** The filters, the transcription check and the
+pronunciation rules exist to fix Chatterbox's mistakes, and on Higgs they mostly
+raised false alarms. Only an empty block, one cut off at the length limit or a
+long stretch without speech is generated again. Higgs has its own pronunciation
+file, `vyslovnost_higgs.json`, empty to begin with.
+
+A book remembers which model it was made with. Resuming with the other one is
+treated as a changed voice, and repairs use the original model.
+
 ## Please read this before publishing anything
 
 **Rights to the book.** Convert only works you are allowed to convert — your own
@@ -657,7 +696,7 @@ something they never said.
 **Watermarking.** Chatterbox embeds an inaudible
 [Perth](https://github.com/resemble-ai/perth) watermark in everything it
 generates. Audiobookery does not remove it, and removing it is not a supported
-use of this project.
+use of this project. The Higgs path adds no watermark.
 
 The authors of this tool are not responsible for what you make with it.
 
@@ -670,6 +709,7 @@ The authors of this tool are not responsible for what you make with it.
 | [`ResembleAI/chatterbox`](https://huggingface.co/ResembleAI/chatterbox) | see model card | base weights, downloaded at runtime |
 | [`ResembleAI/chatterbox-turbo`](https://huggingface.co/ResembleAI/chatterbox-turbo) | MIT | fast decoder, downloaded only when switched on |
 | [`openai/whisper-large-v3-turbo`](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT | transcription check, downloaded only when switched on |
+| [Higgs Audio v3](https://huggingface.co/multimodalart/higgs-audio-v3-tts-4b-transformers) | Boson AI licence, **non-commercial** | optional voice model, downloaded only when selected |
 | Language checkpoints | see each model card | community work, terms vary |
 | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | OFL 1.1 | bundled in `fonts/`, see `fonts/OFL.txt` |
 | Czech pronunciation data from [Wikislovník](https://cs.wiktionary.org/) | CC BY-SA 4.0 | bundled as `vyslovnost_cs.json` |
@@ -683,10 +723,13 @@ attribution and per-model links are in [NOTICE.md](NOTICE.md).
 ```
 audiobookery/
   audiobookery.py      # the whole application
+  higgs_klient.py      # Higgs Audio v3, the application side
+  higgs_pracovnik.py   # Higgs Audio v3, the model process
   mlx_t3.py            # T3 in MLX, for Apple Silicon (unused elsewhere)
   preklady.py          # interface strings (en / cs)
   modely.json          # language catalogue
   vyslovnost.json      # your pronunciation rewrites
+  vyslovnost_higgs.json  # the same for Higgs, empty by default
   vyslovnost_cs.json   # soft ti/di/ni for Czech, from Wiktionary (CC BY-SA 4.0)
   vyslovnost_wiki.py   # regenerates vyslovnost_cs.json
   tests/               # unit tests, no GPU or model needed
@@ -720,7 +763,8 @@ that the block checks and the sentence cut-off fix rely on, so a newer release
 would switch them off without a word.
 
 **`CUDA out of memory`** — lower *chars per block* to about 120, or switch the
-device to `cpu`.
+device to `cpu`. Higgs picks its own batch size; close other programs using the
+card and resume the book.
 
 **Robotic or unstable voice** — the reference recording matters more than any
 parameter. Use 10–20 s of clean speech with no music or echo. Lowering

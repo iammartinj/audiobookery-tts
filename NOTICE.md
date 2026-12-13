@@ -36,7 +36,22 @@ to it.
 | [`Thomcles/Chatterbox-TTS-French`](https://huggingface.co/Thomcles/Chatterbox-TTS-French) | see model card | French |
 | [`Thomcles/Chatterbox-TTS-Persian-Farsi`](https://huggingface.co/Thomcles/Chatterbox-TTS-Persian-Farsi) | see model card | Persian, access-gated |
 | [`Mamsu/chatterbox-tts-et-lobiseja`](https://huggingface.co/Mamsu/chatterbox-tts-et-lobiseja) | see model card | Estonian |
+| [`multimodalart/higgs-audio-v3-tts-4b-transformers`](https://huggingface.co/multimodalart/higgs-audio-v3-tts-4b-transformers) | Boson AI licence, research and non-commercial use only | optional voice model, ~8.7 GB, only when Higgs is selected — see below |
+| [`bosonai/higgs-audio-v2-tokenizer`](https://huggingface.co/bosonai/higgs-audio-v2-tokenizer) | see model card | audio codec for Higgs, ~0.8 GB |
 | [Perth](https://github.com/resemble-ai/perth) | see repository | watermarker, pulled in by Chatterbox |
+
+### Higgs Audio v3
+
+Built with Higgs Audio v3 licensed from Boson AI USA, Inc.
+
+The MIT licence of Audiobookery does not extend to this model or to the audio it
+produces. This is a summary, the full text on the model page decides:
+
+- research and non-commercial use only;
+- cloning a real person's voice needs that person's explicit consent, and there
+  is no exception for personal use;
+- products built with the model must carry the attribution above. Audiobookery
+  writes it into the comment tag of every MP3 made with Higgs.
 
 **No model weights are committed to this repository.** Everything is fetched
 from Hugging Face on first use, under whatever terms the individual model
