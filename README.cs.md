@@ -4,7 +4,14 @@
 
 Desktopová aplikace (Python + tkinter) pro výrobu audioknih z vlastní knihovny.
 Běží celá lokálně na vaší GPU — text jde dovnitř, hotová audiokniha ven.
-Postavená na [Chatterbox TTS](https://github.com/resemble-ai/chatterbox) od Resemble AI.
+
+Na výběr jsou dva modely hlasu:
+
+- [**Chatterbox**](https://github.com/resemble-ai/chatterbox) od Resemble AI —
+  29 jazyků, stačí mu karta s asi 4 GB volné paměti
+- [**Higgs Audio v3**](https://huggingface.co/multimodalart/higgs-audio-v3-tts-4b-transformers)
+  od Boson AI — v našem českém srovnání četl přirozeněji, potřebuje kartu NVIDIA
+  s 11 GB a je [jen pro nekomerční použití](#higgs-audio-v3)
 
 ## Co umí
 

@@ -3,8 +3,15 @@
 Turn the e-books you own into audiobooks, entirely on your own machine.
 
 Text goes in, a finished audiobook comes out — read in a voice you choose, with
-no cloud service, no account, and no per-character billing. Built on
-[Chatterbox TTS](https://github.com/resemble-ai/chatterbox) by Resemble AI.
+no cloud service, no account, and no per-character billing.
+
+Two voice models to choose from:
+
+- [**Chatterbox**](https://github.com/resemble-ai/chatterbox) by Resemble AI —
+  29 languages, runs on a card with about 4 GB of free memory
+- [**Higgs Audio v3**](https://huggingface.co/multimodalart/higgs-audio-v3-tts-4b-transformers)
+  by Boson AI — more natural reading in our Czech comparison, needs an 11 GB
+  NVIDIA card, [non-commercial use only](#higgs-audio-v3)
 
 *[Česká verze / Czech version](README.cs.md)*
 
