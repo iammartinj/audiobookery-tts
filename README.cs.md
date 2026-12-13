@@ -10,8 +10,8 @@ Na výběr jsou dva modely hlasu:
 - [**Chatterbox**](https://github.com/resemble-ai/chatterbox) od Resemble AI —
   29 jazyků, stačí mu karta s asi 4 GB volné paměti
 - [**Higgs Audio v3**](https://huggingface.co/multimodalart/higgs-audio-v3-tts-4b-transformers)
-  od Boson AI — v našem českém srovnání četl přirozeněji, potřebuje kartu NVIDIA
-  s 11 GB a je [jen pro nekomerční použití](#higgs-audio-v3)
+  od Boson AI — v našem českém srovnání četl přirozeněji, zatím jen pro karty
+  NVIDIA a [jen pro nekomerční použití](#higgs-audio-v3)
 
 ## Co umí
 
@@ -307,10 +307,14 @@ Chatterbox. Jiné jazyky jsme nezkoušeli.
 
 | | |
 |---|---|
-| Karta | NVIDIA s 11 GB a víc, skoro celá volná (ve špičce obsazeno 10,8 GB i s plochou) |
+| Karta | NVIDIA. Vyzkoušeno na 11GB kartě s nekvantizovanými vahami, ve špičce obsazeno 10,8 GB i s plochou |
 | Rychlost | **3,7× realtime** na RTX 2080 Ti, čtyři bloky naráz |
 | Disk | asi 9,5 GB vah a 200 MB na vlastní prostředí |
 | Nahrávka hlasu | povinná, bez ní by měl každý blok jiný hlas |
+
+**Menší karty.** Tolik paměti potřebují nekvantizované váhy, ne Higgs jako takový.
+Existují kvantizované verze s asi 3 až 5,5 GB, kterým stačí mnohem míň, ale
+Audiobookery je zatím načíst neumí.
 
 **Licence.** Model je jen pro výzkum a nekomerční použití a naklonovat hlas
 skutečného člověka smíte jen s jeho výslovným souhlasem. Aplikace podmínky

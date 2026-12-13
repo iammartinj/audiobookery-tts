@@ -10,8 +10,8 @@ Two voice models to choose from:
 - [**Chatterbox**](https://github.com/resemble-ai/chatterbox) by Resemble AI —
   29 languages, runs on a card with about 4 GB of free memory
 - [**Higgs Audio v3**](https://huggingface.co/multimodalart/higgs-audio-v3-tts-4b-transformers)
-  by Boson AI — more natural reading in our Czech comparison, needs an 11 GB
-  NVIDIA card, [non-commercial use only](#higgs-audio-v3)
+  by Boson AI — more natural reading in our Czech comparison, NVIDIA only
+  for now, [non-commercial use only](#higgs-audio-v3)
 
 *[Česká verze / Czech version](README.cs.md)*
 
@@ -656,10 +656,14 @@ languages have not been tested here.
 
 | | |
 |---|---|
-| GPU | NVIDIA with 11 GB or more, nearly all of it free (peak 10.8 GB in use, desktop included) |
+| GPU | NVIDIA. Tested on an 11 GB card with the unquantized weights, peak 10.8 GB in use, desktop included |
 | Speed | **3.7× realtime** on an RTX 2080 Ti, four blocks at once |
 | Disk | about 9.5 GB of weights, plus 200 MB for its own environment |
 | Voice recording | required; without one the voice would change with every block |
+
+**Smaller cards.** The memory figure belongs to the unquantized weights, not to
+Higgs itself. Quantized versions of about 3 to 5.5 GB exist and need far less,
+but Audiobookery cannot load them yet.
 
 **Licence.** The model is for research and non-commercial use only, and cloning
 a real person's voice needs that person's explicit consent. The app shows the
