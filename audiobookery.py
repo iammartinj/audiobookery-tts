@@ -58,7 +58,7 @@ APP_NAME = "Audiobookery"
 
 # Znaky, které Windows v názvu souboru nedovolí
 ZAKAZANE_ZNAKY = r'[<>:"/\|?*]'
-VERSION = "1.15.0"
+VERSION = "1.16.0"
 
 VYSLOVNOST_PATH = APP_DIR / "vyslovnost.json"
 VYSLOVNOST_HIGGS_PATH = APP_DIR / "vyslovnost_higgs.json"
